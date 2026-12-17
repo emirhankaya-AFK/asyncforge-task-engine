@@ -28,7 +28,20 @@ curl -i -X POST http://127.0.0.1:8000/v1/jobs \
 
 `POST /v1/jobs` (201 created / 200 identical repeat / 409 changed request), `GET /v1/jobs`, `GET /v1/jobs/{id}`, `GET /v1/jobs/{id}/attempts`, `POST /v1/jobs/{id}/cancel`, `POST /v1/jobs/{id}/replay`. Operator writes also require `X-Operator-Key`; replay is restricted to `dead` and creates a **new** ID with independent attempt budget and event lineage. Existing idempotency key stays mapped to the original job. `run_at` requires ISO 8601 with timezone; results and retry state are persistent.
 
-`/docs` serves the OpenAPI description; do not expose this service to the internet without TLS, network ACL, rate limits, stronger identity controls and audited secret management.
+### Read-only operator CLI
+
+After installing the package and setting `DATABASE_URL`, inspect the queue without API keys:
+
+```bash
+asyncforge status
+asyncforge status --queue default
+asyncforge jobs --state dead --limit 20
+asyncforge show <job-uuid>
+```
+
+The commands emit JSON for scripting and are read-only. `show` includes each attempt's worker, outcome, safe error code, and timestamps. The CLI never prints task payloads, results, or database connection details.
+
+/docs` serves the OpenAPI description; do not expose this service to the internet without TLS, network ACL, rate limits, stronger identity controls and audited secret management.
 
 ## Development/testing
 
@@ -52,7 +65,7 @@ docker compose -f compose.dev.yaml up -d
 # Benchmark DB: postgresql+psycopg://asyncforge:local_bench_only@127.0.0.1:5434/asyncforge_bench
 ```
 
-Integration tests **TRUNCATE tables**; the destructive fixture requires the **exact** `asyncforge_test` database name and a loopback/test-service hostname, not a fuzzy URL substring. If PostgreSQL is absent or migrations were not applied, integration tests **FAIL rather than SKIP**. Never point them at a production database or Neon. CI config uses an isolated PostgreSQL service container if a runner really executes it. A CI YAML file is not passing evidence; private-repository Actions can consume billable minutes. The workflow is intentionally **manual-only** pending owner verification of budget and quota. Do not dispatch until the account's zero-spend budget is verified.
+Integration tests **TRUNCATE tables**; the destructive fixture requires the **exact** `asyncforge_test` database name and a loopback/test-service hostname, not a fuzzy URL substring. If PostgreSQL is absent or migrations were not applied, integration tests **FAIL rather than SKIP**. Never point them at a production database or Neon. CI uses an isolated PostgreSQL service container. A CI YAML file alone is not passing evidence; see the run links below for observed results.
 
 Separate benchmark (destructive on *its own* isolated `asyncforge_bench` DB only):
 
@@ -70,7 +83,7 @@ Benchmark reports real elapsed wall time (including worker start), throughput, e
 - Job deadline is a hard cap even if heartbeats continue; the child is terminated, retries then apply if allowed.
 - Secrets excluded from logs. Only safe error codes exposed, not handler exception strings or payloads. Use a dedicated, least-privilege database and local-only bind.
 - Migrations run from empty PostgreSQL. Downgrading schema deletes records and is **not** a recovery plan; back up before real migrations.
-- Current limitations: no HA, cron, RBAC multi-tenancy, backpressure admission control, telemetry exporter or automatic external deduplication. No production deployment verified.
+- Current limitations: no HA, cron, RBAC multi-tenancy, backpressure admission control, telemetry exporter or automatic external deduplication. The operator CLI is read-only; cancellation and replay remain available through the operator-authenticated API. No production deployment verified.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) and [test code](tests/). The original design docs contain some proposed options; **this README and current implementation are authoritative for delivered behavior**.
 
@@ -86,13 +99,13 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/v1/jobs' `
 
 Manual real outage test: start only `compose.dev.yaml`'s disposable PostgreSQL test service, run migrations against `asyncforge_test`, then set `ALLOW_DESTRUCTIVE_CHAOS=1` and run `pytest -q tests/test_outage_manual.py`. The test stops and starts **only** the local `postgres-test` service; never use a production database.
 
-## GitHub Actions isolated acceptance (not yet executed)
+## GitHub Actions isolated acceptance
 
-The private-repository workflow `.github/workflows/ci.yml` has only **manual `workflow_dispatch`** to preserve the 0 TL policy while quota/billing is unverified. Do not enable auto-scheduled or continuous cloud runs without an explicit account-budget check. The workflow contains two jobs:
+The public-repository workflow `.github/workflows/ci.yml` runs on pushes to `main` and pull requests targeting `main`; manual `workflow_dispatch` is also available. Its optional benchmark is disabled by default. The workflow contains two jobs:
 
 1. Ruff, Python compilation and five local unit tests.
 2. A fresh `postgres:16` *service container*: migration upgrade + schema inspection, all eight non-skippable real PostgreSQL integration tests, a real local HTTP API/worker smoke test, then a controlled stop/restart of **only this exact test service container**. The test verifies its Docker image and `POSTGRES_DB=asyncforge_test` marker before shutdown.
 
-After those correctness gates, the optional boolean workflow input `benchmark=true` creates a separate `asyncforge_bench` database and measures 1,000 tasks independently with 1, 2 and 4 workers. It uploads the resulting JSON only if actual measurements succeed. This optional benchmark can use substantial runner minutes; leave it off until free quota is confirmed. Both test and benchmark use synthetic handlers with no external network/production effects.
+After those correctness gates, the optional boolean workflow input `benchmark=true` creates a separate `asyncforge_bench` database and measures 1,000 tasks independently with 1, 2 and 4 workers. It uploads the resulting JSON only if actual measurements succeed. Leave this optional benchmark disabled unless a performance measurement is specifically needed. Both test and benchmark use synthetic handlers with no external network/production effects.
 
-**Current evidence:** The workflow is configured but has **not run on GitHub**, and no new repository has been created. The developer's local environment has no Docker, Podman or PostgreSQL daemon, so only the unit/static checks in `TEST_REPORT.md` were executed. The `/health/ready` response is still 503 without PostgreSQL; do not call this deployment-ready. The previous local git commit `fcbfedd` is superseded by subsequent fixes once committed, not by a remote GitHub commit.
+**Current evidence:** GitHub Actions run [#5](https://github.com/emirhankaya-AFK/asyncforge-task-engine/actions/runs/41246280827) passed on 2026-10-31, including isolated PostgreSQL integration and outage acceptance. The CLI change's check is tracked on its pull request. The optional performance benchmark was not run. The `/health/ready` response remains unavailable without PostgreSQL; do not call this deployment-ready.

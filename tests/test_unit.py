@@ -67,3 +67,33 @@ def test_unconfigured_database_fails_closed(monkeypatch):
                         json={"task_type": "demo.sha256", "payload": {"text": "abc"}})
         assert r.status_code == 503
         assert client.get("/health/ready").status_code == 503
+
+
+def test_cli_requires_database_url(monkeypatch, capsys):
+    from asyncforge.cli import main
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert main(["status"]) == 2
+    assert "DATABASE_URL is required" in capsys.readouterr().err
+
+
+def test_cli_validates_limit_and_uuid():
+    from asyncforge.cli import main
+
+    with pytest.raises(SystemExit) as limit_error:
+        main(["jobs", "--limit", "101"])
+    assert limit_error.value.code == 2
+
+    with pytest.raises(SystemExit) as uuid_error:
+        main(["show", "not-a-uuid"])
+    assert uuid_error.value.code == 2
+
+
+def test_cli_prints_read_only_status(monkeypatch, capsys):
+    import asyncforge.cli as cli
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://local/test")
+    monkeypatch.setattr(cli, "_status", lambda queue: {"queue": queue or "all", "total": 2,
+                                                        "states": {"queued": 1, "running": 1}})
+    assert cli.main(["status", "--queue", "default"]) == 0
+    assert '"queued": 1' in capsys.readouterr().out
