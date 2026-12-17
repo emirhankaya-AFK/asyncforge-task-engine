@@ -1,50 +1,25 @@
-# AsyncForge verification report — 2026-10-31
+# AsyncForge verification report — 2026-12-17
 
-## Sources and access
+## GitHub Actions evidence
 
-- Read the previous `ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, source code, migration, 27 tracked baseline files and the previous test report before editing.
-- Previous commit `fcbfedd28951b7d7ad85e97d57a529b3027848aa` was verified locally via `git log`; previous Git bundle verified with `git bundle verify`.
-- AFK-connected GitHub account lists 71 accessible repositories and does not list `asyncforge-task-engine`. Direct authenticated repository lookup returned HTTP 404. **This means not visible to this credential, not proof of global name availability.**
-- GitHub connector lacks a `create_repository` action. Connected Browser can read existing tabs only, not navigate or create repositories. No repo or GitHub commit was created; CI has no run URL.
+The public repository's current workflow runs on pushes to `main` and pull requests targeting `main`. It uses synthetic task data and an isolated PostgreSQL 16 service; the optional benchmark is disabled by default.
 
-## Local environment (observed)
+| Run | Commit | Result | Observed checks |
+|---|---|---|---|
+| [Main workflow #6](https://github.com/emirhankaya-AFK/asyncforge-task-engine/actions/runs/50081633259) | `4d8b90193f6efe80b8c357342d47d2f687852323` | Passed | Ruff, compileall, unit tests, isolated PostgreSQL acceptance |
+| [CLI PR #7](https://github.com/emirhankaya-AFK/asyncforge-task-engine/actions/runs/50083866800) | `adfa9036a1401716406b0d77b542dfba30912fa8` | Passed | Ruff, compileall, 8 unit tests, migration/schema verification, 8 PostgreSQL integration tests, HTTP/worker acceptance, isolated PostgreSQL outage recovery |
 
-- Debian GNU/Linux 13 (trixie), x86_64, Python 3.13 (the Dockerfile specifies Python 3.12).
-- `docker`, `podman`, `postgres`, `pg_ctl`, `initdb`, `psql`, `ruff`, `psycopg` were not found; `pg_config` and Python tooling are present.
-- No cached PostgreSQL `.deb` packages were available. Only `libreoffice-sdbc-postgresql`, a client driver, was installed by dpkg; this is **not a PostgreSQL server**.
-- DNS lookup of `deb.debian.org` and `pypi.org` failed with `gaierror [Errno -3] Temporary failure in name resolution`. Did **not** repeat package-install attempts; the network obstacle remains.
+For PR #7, the HTTP/worker acceptance reported both `/health/live` and `/health/ready` as HTTP 200. The outage test reported 1 passed. Logs include non-failing Starlette/httpx and GitHub Actions Node deprecation warnings.
 
-## Commands actually executed and results
+## Local checks
 
-| Check | Actual result | Scope |
-|---|---|---|
-| `PYTHONPATH=src pytest -q tests/test_unit.py` | **5 passed** | Real local unit tests, not PostgreSQL |
-| `PYTHONPATH=src python -m compileall -q src tests migrations benchmarks` | **PASS** | Python syntax compilation |
-| `DATABASE_URL=postgresql+psycopg://.../asyncforge_test PYTHONPATH=src alembic upgrade head --sql` | **PASS** | Offline PostgreSQL SQL generation ONLY; not applied to server |
-| Parse `compose.yaml`, `compose.dev.yaml`, `.github/workflows/ci.yml` with PyYAML | **PASS** | YAML syntax only; Docker runtime not validated |
-| `PYTHONPATH=src pytest -q -x tests/test_integration.py` without DB | **Explicit FAIL (exit 1)** | Missing PostgreSQL is no longer misreported as skipped/pass |
-| `PYTHONPATH=src pytest --collect-only -q tests/` | **14 collected** | 5 unit, 8 PostgreSQL integration, 1 isolated outage test |
-| Real PostgreSQL migration and API readiness 200 | **NOT RUN** | No server/driver |
-| Independent 4-worker, SIGKILL, lease/fencing, retry, DLQ, scheduling, SIGTERM, DB outage | **NOT RUN** | Real PostgreSQL required |
-| Actual Docker Compose startup and shutdown | **NOT RUN** | No Docker/Podman binary |
-| `ruff check .` | **NOT RUN** | Ruff unavailable |
-| GitHub Actions CI | **NOT RUN** | No target repository exists in connected account |
-| 1000-job benchmark with 1/2/4 workers | **NOT RUN** | No PostgreSQL; **no fabricated numbers** |
+- `python -m compileall -q src tests migrations benchmarks`: passed.
+- `git diff --check`: passed.
+- Local pytest and Ruff were unavailable in the initial workspace; the PR's GitHub Actions run above executed them successfully.
 
-## Delivered improvements since fcbfedd
+## Not measured or claimed
 
-- Real PostgreSQL integration tests **fail closed** without the exact isolated `asyncforge_test` database and a local/test-service host. A CI test job cannot be marked green through all test skips.
-- Migration verifier queries the actual Alembic version, tables, unique idempotency constraint and queue indexes.
-- Real HTTP test launches independent Uvicorn and worker processes, checks liveness/readiness/401/201/200/409 and polls a persisted terminal SHA-256 result.
-- Expanded integration checks: four **distinct** worker IDs must claim tasks; positive and negative heartbeat fencing, child process hard deadline, retries, crash recovery and SIGTERM.
-- Isolated service-container outage test requires an exact Docker container ID and verifies the image is PostgreSQL 16 and its database is `asyncforge_test`; explicitly checks readiness failure and recovery. It cannot stop unrelated containers.
-- Manual-only GitHub Actions workflow for 0 TL control, with the two actual acceptance jobs and an optional benchmark after acceptance. No billed CI run was initiated.
-- Benchmark verifies that each 1/2/4-worker run has exactly the requested number of completed jobs, zero dead and zero retries. Invalid runs fail rather than emit fictitious throughput numbers; database target must exactly match local `asyncforge_bench`.
-
-## Acceptance status
-
-**NOT ACCEPTED YET.** Local source and five unit tests are available. Real PostgreSQL, multi-process ownership, migration, actual CI and benchmark remain unverified. No production Neon databases, social integrations or user credentials were used. No paid account changes were made.
-
-### Required smallest external dependency
-
-Create an **empty PRIVATE** repository named `asyncforge-task-engine` under the logged-in **emirhankaya-AFK** account. Do not initialize a README, license or `.gitignore` on GitHub. The GitHub repository creation capability is not available in Chat-mode connector or read-only Browser. After that, pushing can use the local Git bundle from a trusted machine with an authenticated GitHub CLI, HTTPS credential helper or SSH key. Do not insert a PAT into the remote URL or conversation. Before dispatching the workflow, confirm private Actions free quota and spending limit = zero.
+- The optional 1,000-job benchmark was not run; no throughput or latency figures are claimed.
+- No production deployment, high availability, external integrations, or production SLA has been validated.
+- The passing PostgreSQL checks prove the isolated CI acceptance path, not production operations or backup/restore guarantees.
+- The CLI only reads queue/job/attempt metadata. It does not return task payloads or results and does not perform cancel/replay operations.
